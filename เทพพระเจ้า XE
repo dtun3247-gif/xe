@@ -1,0 +1,369 @@
+if getgenv().TwoK_UltimateHub then pcall(function() getgenv().TwoK_UltimateHub.Stop() end) end
+
+local Players = game:GetService("Players")
+local LP = Players.LocalPlayer
+local WS = workspace
+local RS = game:GetService("ReplicatedStorage")
+local UIS = game:GetService("UserInputService")
+local RSvc = game:GetService("RunService")
+local RankRemote = RS:WaitForChild("MMRemotes"):WaitForChild("Rank")
+local ActionRemote = RS:WaitForChild("MMRemotes"):WaitForChild("Action")
+
+local Hub = {
+    Running = true,
+    Flags = {
+        AutoCollect = false, Delay = 0.1, RoleESP = false,
+        SilentAim = true, TargetRole = "ฆาตกร",
+        AimKey = Enum.KeyCode.E,
+        AutoTPBehind = false, TPTarget = "ฆาตกร", TPDist = 3,
+        TPKey = Enum.KeyCode.T,
+        AutoTPGun = false,
+        GunTPKey = Enum.KeyCode.G,
+    },
+    Conns = {},
+    Highlights = {},
+}
+getgenv().TwoK_UltimateHub = Hub
+
+local UI = loadstring(game:HttpGet("https://ai.zeinstore.xyz/prism.luau"))()
+local Rec = loadstring(game:HttpGet("https://ai.zeinstore.xyz/recorder.luau"))()
+
+Hub.UI = UI
+UI:SetTitle("2K | ULTIMATE HUB")
+
+local FTI = firetouchinterest or getgenv().firetouchinterest
+
+local function notify(title, text)
+    pcall(function()
+        UI:Notify({ Title = title, Text = text, Duration = 3 })
+    end)
+end
+
+local function myChar()
+    local c = LP.Character
+    if not c then return nil end
+    local hrp = c:FindFirstChild("HumanoidRootPart")
+    local hum = c:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum or hum.Health <= 0 then return nil end
+    return hrp, hum
+end
+
+local function resolvePart(inst)
+    if not inst then return nil end
+    if inst:IsA("BasePart") then return inst end
+    if inst:IsA("Model") and inst.PrimaryPart then return inst.PrimaryPart end
+    for _, d in ipairs(inst:GetDescendants()) do
+        if d:IsA("BasePart") then return d end
+    end
+    return nil
+end
+
+local function scanDrops()
+    local hrp = myChar()
+    if not hrp then return {} end
+    local out = {}
+
+    for _, name in ipairs({"MM_Coins", "MM_BoxDrops", "MM_EggDrops"}) do
+        local f = WS:FindFirstChild(name)
+        if f then
+            for _, ch in ipairs(f:GetChildren()) do
+                local part = resolvePart(ch)
+                if part then
+                    table.insert(out, { inst = ch, part = part, dist = (part.Position - hrp.Position).Magnitude })
+                end
+            end
+        end
+    end
+
+    table.sort(out, function(a, b) return a.dist < b.dist end)
+    return out
+end
+
+local function findDroppedGun()
+    for _, d in ipairs(WS:GetChildren()) do
+        if d ~= LP.Character and not Players:GetPlayerFromCharacter(d) then
+            local name = d.Name:lower()
+            if d:IsA("Tool") or name:find("gun") or name:find("dropped") or name:find("sheriff") or d:FindFirstChild("Handle") then
+                local p = resolvePart(d)
+                if p and not d.Name:find("crismaslobby") and not d.Name:find("MM_GunFX") then
+                    return p
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function tpAndBackGun()
+    local hrp = myChar()
+    local gunPart = findDroppedGun()
+    if hrp and gunPart then
+        local originCF = hrp.CFrame
+        hrp.CFrame = CFrame.new(gunPart.Position + Vector3.new(0, 2, 0))
+        notify("ปืน", "วาร์ปไปเก็บปืนและกลับจุดเดิมเรียบร้อย!")
+        task.wait(0.2)
+        hrp.CFrame = originCF
+    else
+        notify("ปืน", "ยังไม่มีปืนตกในแมพตอนนี้")
+    end
+end
+
+local function getRole(plr)
+    if plr == LP then return "ตัวคุณ", Color3.fromRGB(255, 255, 255) end
+    local c = plr.Character
+    local bp = plr:FindFirstChildOfClass("Backpack")
+
+    if LP:GetAttribute("MM_InLobby") then
+        return "Innocent", Color3.fromRGB(50, 210, 95)
+    end
+
+    local function checkContainer(cont)
+        if not cont then return nil end
+        for _, t in ipairs(cont:GetChildren()) do
+            if t:IsA("Tool") then
+                local name = t.Name:lower()
+                local itemType = t:GetAttribute("ItemType") or ""
+                if (name:find("knife") or itemType == "Knife" or t.Name == "MM_KnifeRevised") and c and t.Parent ~= c:FindFirstChild("MM_Back_Knife") then
+                    return "Murderer", Color3.fromRGB(255, 40, 40)
+                elseif (name:find("gun") or name:find("handcuff") or itemType == "Gun" or itemType == "Handcuffs") and c and t.Parent ~= c:FindFirstChild("MM_Back_Gun") then
+                    return "Sheriff", Color3.fromRGB(60, 120, 235)
+                end
+            end
+        end
+        return nil
+    end
+
+    local role, col = checkContainer(c)
+    if role then return role, col end
+    role, col = checkContainer(bp)
+    if role then return role, col end
+
+    return "Innocent", Color3.fromRGB(50, 210, 95)
+end
+
+local function getTargetPart(mode)
+    local hrp = myChar()
+    if not hrp then return nil end
+
+    if mode == "ฆาตกร" then
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP and getRole(p) == "Murderer" and p.Character then
+                local head = p.Character:FindFirstChild("Head") or p.Character:FindFirstChild("HumanoidRootPart")
+                local hum = p.Character:FindFirstChildOfClass("Humanoid")
+                if head and hum and hum.Health > 0 then return head end
+            end
+        end
+    elseif mode == "นายอำเภอ" then
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP and getRole(p) == "Sheriff" and p.Character then
+                local head = p.Character:FindFirstChild("Head") or p.Character:FindFirstChild("HumanoidRootPart")
+                local hum = p.Character:FindFirstChildOfClass("Humanoid")
+                if head and hum and hum.Health > 0 then return head end
+            end
+        end
+    elseif mode == "ใกล้สุด" then
+        local ptr, bestD = nil, math.huge
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP and p.Character then
+                local targetPart = p.Character:FindFirstChild("Head") or p.Character:FindFirstChild("HumanoidRootPart")
+                local hum = p.Character:FindFirstChildOfClass("Humanoid")
+                if targetPart and hum and hum.Health > 0 then
+                    local d = (targetPart.Position - hrp.Position).Magnitude
+                    if d < bestD then bestD = d; ptr = targetPart end
+                end
+            end
+        end
+        return ptr
+    else
+        local p = Players:FindFirstChild(mode)
+        if p and p.Character then
+            return p.Character:FindFirstChild("Head") or p.Character:FindFirstChild("HumanoidRootPart")
+        end
+    end
+    return nil
+end
+
+local function tpBehindTarget()
+    local hrp = myChar()
+    if not hrp then return end
+    local targetPart = getTargetPart(Hub.Flags.TPTarget)
+    if targetPart then
+        local targetHRP = targetPart.Parent:FindFirstChild("HumanoidRootPart") or targetPart
+        local offset = -targetHRP.CFrame.LookVector * Hub.Flags.TPDist + Vector3.new(0, 0.5, 0)
+        hrp.CFrame = CFrame.new(targetHRP.Position + offset, targetHRP.Position)
+    end
+end
+
+local Tab = UI:Tab("ULTIMATE HUB")
+
+local S_Aim = Tab:Section("🎯 ออโต้เล็งยิง 100% (SILENT AIM)")
+S_Aim:Toggle({ Name = "เปิดใช้งาน Silent Aim 100%", Default = true, Callback = function(v) Hub.Flags.SilentAim = v end })
+S_Aim:Keybind({ Name = "ปุ่มคีย์ลัดเปิด/ปิด Aim", Default = Enum.KeyCode.E, Callback = function(key) Hub.Flags.AimKey = key end })
+S_Aim:Dropdown({
+    Name = "เป้าหมายยิงออโต้",
+    Options = { "ฆาตกร", "นายอำเภอ", "ใกล้สุด" },
+    Default = "ฆาตกร",
+    Callback = function(v) Hub.Flags.TargetRole = v end,
+})
+
+local S_TP = Tab:Section("⚡ วาร์ปและเก็บปืน")
+S_TP:Toggle({ Name = "🎯 ออโต้เทเลพอร์ตไปเก็บปืนในแมพทันที", Default = false, Callback = function(v) Hub.Flags.AutoTPGun = v end })
+S_TP:Button({ Name = "⚡ วาร์ปไปหาปืนและกลับที่เดิมทันที", Callback = tpAndBackGun })
+S_TP:Keybind({ Name = "ปุ่มคีย์ลัดวาร์ปไปเก็บปืน", Default = Enum.KeyCode.G, Callback = function(key) Hub.Flags.GunTPKey = key end })
+S_TP:Dropdown({
+    Name = "เป้าหมายเทเลพอร์ตตามผู้เล่น",
+    Options = { "ฆาตกร", "นายอำเภอ", "ใกล้สุด" },
+    Default = "ฆาตกร",
+    Callback = function(v) Hub.Flags.TPTarget = v end,
+})
+S_TP:Slider({ Name = "ระยะห่างข้างหลัง (Studs)", Min = 1, Max = 10, Step = 0.5, Default = 3, Callback = function(v) Hub.Flags.TPDist = v end })
+S_TP:Toggle({ Name = "เปิดออโต้ TP วนลูปไปข้างหลังเป้าหมาย", Default = false, Callback = function(v) Hub.Flags.AutoTPBehind = v end })
+S_TP:Keybind({ Name = "ปุ่มคีย์ลัดกดวาร์ป", Default = Enum.KeyCode.T, Callback = function(key) Hub.Flags.TPKey = key end })
+
+local S_Esp = Tab:Section("👁️ มองบทบาท (ROLE ESP)")
+S_Esp:Toggle({ Name = "เปิดแสดงบทบาท (ESP)", Default = false, Callback = function(v)
+    Hub.Flags.RoleESP = v
+    if not v then
+        for _, h in pairs(Hub.Highlights) do pcall(function() h:Destroy() end) end
+        Hub.Highlights = {}
+    end
+end })
+
+local S_Farm = Tab:Section("💰 ฟาร์มเหรียญ/กล่อง (Auto Farm)")
+S_Farm:Toggle({ Name = "ออโต้ฟาร์มเก็บเหรียญ/กล่องอัตโนมัติ", Default = false, Callback = function(v) Hub.Flags.AutoCollect = v end })
+S_Farm:Slider({ Name = "หน่วงเวลาเก็บ (วิ)", Min = 0.05, Max = 0.5, Step = 0.01, Default = 0.1, Callback = function(v) Hub.Flags.Delay = v end })
+S_Farm:Button({ Name = "🔴 เริ่มอัดการเก็บ (Recorder)", Callback = function() Rec.start(); notify("Recorder", "เริ่มอัดการกระทำแล้ว!") end })
+S_Farm:Button({ Name = "⏹ หยุดอัด", Callback = function() Rec.pause(); notify("Recorder", "หยุดอัดแล้ว") end })
+S_Farm:Toggle({ Name = "▶️ เปิดฟาร์มวนซ้ำจาก Recorder", Default = false, Callback = function(v)
+    if v then Rec.loop(Rec.log, { interval = 0.5, perCall = 0.05, rate = 3 }); notify("Recorder", "เริ่มเล่นลูปฟาร์มแล้ว!") else Rec.stopAll() end
+end })
+S_Farm:Button({ Name = "🎁 เคลมรางวัล Rank ทั้งหมด", Callback = function()
+    pcall(function()
+        RankRemote:FireServer({action = "get"})
+        task.wait(0.3)
+        for i = 1, 50 do
+            RankRemote:FireServer({action = "claim", index = i})
+            task.wait(0.05)
+        end
+        notify("Rank", "เคลมรางวัล Rank ทั้งหมดสำเร็จ!")
+    end)
+end })
+
+table.insert(Hub.Conns, UIS.InputBegan:Connect(function(input, gpe)
+    if gpe then return end
+    if input.UserInputType == Enum.UserInputType.Keyboard then
+        if input.KeyCode == Hub.Flags.AimKey then
+            Hub.Flags.SilentAim = not Hub.Flags.SilentAim
+            notify("Silent Aim", "สถานะ: " .. (Hub.Flags.SilentAim and "เปิด" or "ปิด"))
+        elseif input.KeyCode == Hub.Flags.TPKey then
+            tpBehindTarget()
+            notify("Teleport", "วาร์ปไปหาเป้าหมายแล้ว!")
+        elseif input.KeyCode == Hub.Flags.GunTPKey then
+            tpAndBackGun()
+        end
+    end
+end))
+
+local oldNamecall
+oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+    local method = getnamecallmethod()
+    local args = {...}
+    if Hub.Running and Hub.Flags.SilentAim and self == ActionRemote and method == "FireServer" then
+        local data = args[1]
+        if type(data) == "table" and (data.action == "shoot" or data.action == "fakeShoot") then
+            local targetPart = getTargetPart(Hub.Flags.TargetRole)
+            if targetPart and data.origin then
+                local dest = targetPart.Position
+                data.dir = (dest - data.origin).Unit
+                data.muzzle = data.origin
+            end
+        end
+    end
+    return oldNamecall(self, ...)
+end)
+
+local lastGunDetected = nil
+table.insert(Hub.Conns, RSvc.RenderStepped:Connect(function()
+    pcall(function()
+        if Hub.Flags.AutoTPBehind then
+            tpBehindTarget()
+        end
+        if Hub.Flags.AutoTPGun then
+            local hrp = myChar()
+            local gunPart = findDroppedGun()
+            if hrp and gunPart then
+                if lastGunDetected ~= gunPart then
+                    lastGunDetected = gunPart
+                    local originCF = hrp.CFrame
+                    notify("ปืนตก", "พบปืนตกในแมพ! กำลังวาร์ปไปเก็บ...")
+                    hrp.CFrame = CFrame.new(gunPart.Position + Vector3.new(0, 2, 0))
+                    task.wait(0.3)
+                    hrp.CFrame = originCF
+                end
+            else
+                lastGunDetected = nil
+            end
+        end
+    end)
+end))
+
+table.insert(Hub.Conns, task.spawn(function()
+    while Hub.Running do
+        pcall(function()
+            if Hub.Flags.RoleESP then
+                for _, p in ipairs(Players:GetPlayers()) do
+                    if p ~= LP and p.Character then
+                        local char = p.Character
+                        local _, col = getRole(p)
+                        local hl = Hub.Highlights[p]
+                        if not hl or hl.Parent ~= char then
+                            if hl then pcall(function() hl:Destroy() end) end
+                            hl = Instance.new("Highlight")
+                            hl.Name = "2K_RoleESP"
+                            hl.Adornee = char
+                            hl.Parent = char
+                            Hub.Highlights[p] = hl
+                        end
+                        hl.FillColor = col
+                        hl.OutlineColor = col
+                        hl.FillTransparency = 0.5
+                        hl.OutlineTransparency = 0
+                    end
+                end
+            end
+
+            if Hub.Flags.AutoCollect then
+                local hrp = myChar()
+                if hrp then
+                    local list = scanDrops()
+                    for _, t in ipairs(list) do
+                        if not Hub.Flags.AutoCollect then break end
+                        hrp.CFrame = CFrame.new(t.part.Position + Vector3.new(0, 3, 0))
+                        if FTI then
+                            for _, d in ipairs(t.inst:GetDescendants()) do
+                                if d:IsA("BasePart") then
+                                    pcall(function() FTI(d, hrp, 0); FTI(d, hrp, 1) end)
+                                end
+                            end
+                        end
+                        task.wait(0.05)
+                    end
+                end
+            end
+        end)
+        task.wait(Hub.Flags.Delay)
+    end
+end))
+
+function Hub.Stop()
+    Hub.Running = false
+    pcall(function() Rec.stopAll() end)
+    for _, h in pairs(Hub.Highlights) do pcall(function() h:Destroy() end) end
+    Hub.Highlights = {}
+    for _, c in ipairs(Hub.Conns) do pcall(function() c:Disconnect() end) end
+    pcall(function() UI:Destroy() end)
+end
+
+UI:AddSettingsTab()
+UI:Toggle(true)
+notify("2K Ultimate Hub", "พร้อมใช้งานแล้ว!")
